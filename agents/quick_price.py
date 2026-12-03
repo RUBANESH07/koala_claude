@@ -170,6 +170,7 @@ def quick_price(
         f"secondary market rental prices. Set price_per_night to the midpoint. "
         f"Always return found=true with an estimate."
         f"{_format_comparable_units(unit, comparable_units)}\n\n"
+        f"Keep the notes field under 20 words.\n"
         f"Return this JSON only:\n{_RESULT_SCHEMA}"
     )
 
@@ -178,7 +179,7 @@ def quick_price(
     try:
         response = client.messages.create(
             model="claude-sonnet-5",
-            max_tokens=256,
+            max_tokens=1024,  # 256 truncated the JSON mid-way -> unparsable -> "Quick estimate unavailable"
             system=_SYSTEM_PROMPT,
             messages=[{"role": "user", "content": prompt}],
         )
