@@ -2,7 +2,7 @@
 Quick Price Agent — single Haiku call, no web_search.
 
 Returns a knowledge-based benchmark estimate in ~3-5 seconds.
-Used as the fast path in run_cached(); the full pipeline runs in background.
+Used by orchestrator.run().
 Confidence is always LOW — this is a knowledge estimate, not a verified price.
 """
 

@@ -1,11 +1,8 @@
 """
 Orchestrator — coordinates all agents for a single pricing query.
 
-Two entry points:
-  run_cached()  — customer-facing; checks cache first, then quick estimate.
-                  Always returns fast.
-  run()         — quick-price pipeline. Called internally by the background
-                  thread that backs run_cached()'s "full" cache slot.
+Entry point:
+  run()  — quick-price pipeline; every call computes a fresh result.
 
 Pipeline flow:
   1. Validate inputs
@@ -16,7 +13,6 @@ Pipeline flow:
   6. Output Agent      → format response
 """
 
-import threading
 from datetime import datetime
 
 import structlog
@@ -26,7 +22,6 @@ from agents.validation import validate
 from agents.pricing import price
 from agents.output import render, format_failure
 from agents.quick_price import quick_price
-from agents import cache
 
 log = structlog.get_logger()
 
@@ -153,86 +148,3 @@ def _run_quick(
     validation = validate([], [result], resolution, nights)
     pricing_out = price(validation, nights)
     return render(resolution, pricing_out, validation, checkin_date, checkout_date)
-
-
-# ---------------------------------------------------------------------------
-# Cached entry point — customer-facing
-# ---------------------------------------------------------------------------
-
-def _format_combined(quick: str, full: str) -> str:
-    """
-    Combine quick estimate and full pipeline results side by side.
-    Extracts the Per night line from each for a summary header,
-    then shows the full researched result in full.
-    """
-    def _extract_nightly(output: str) -> str:
-        for line in output.splitlines():
-            if "Per night:" in line:
-                return line.strip()
-        return "Per night: —"
-
-    quick_line = _extract_nightly(quick)
-    full_line  = _extract_nightly(full)
-
-    return (
-        f"╔══ PRICE SUMMARY ════════════════════════════════╗\n"
-        f"  Quick estimate : {quick_line.replace('Per night: ', '')}\n"
-        f"  Researched     : {full_line.replace('Per night: ', '')}\n"
-        f"╚═════════════════════════════════════════════════╝\n\n"
-        f"── Researched Result (web search) ──────────────────\n"
-        f"{full}\n\n"
-        f"── Quick Estimate (knowledge-based) ────────────────\n"
-        f"{quick}"
-    )
-
-
-def run_cached(
-    resort_name: str,
-    unit_name: str,
-    checkin_date: str,
-    checkout_date: str,
-    comparable_units: list[dict] | None = None,
-) -> str:
-    """
-    Customer-facing entry point. Always returns quickly.
-
-    Args:
-        comparable_units: Optional sibling unit types at the same resort, each
-                           {"id": int, "name": str, "average_listing_price": float|None}.
-
-    Flow:
-      1. Cache hit with both results → return combined quick + full view
-      2. Cache hit with quick only   → return quick, note full still pending
-      3. Cache miss → run quick estimate (~3–5s), fire background full pipeline
-    """
-    # Step 1 — cache check
-    cached = cache.get(resort_name, unit_name, checkin_date, checkout_date)
-    if cached:
-        quick = cached.get("quick_result", "")
-        full  = cached.get("full_result", "")
-        if quick and full:
-            return _format_combined(quick, full)
-        if quick:
-            return quick + "\n\n[Full researched price still running in background — check back shortly]"
-        if full:
-            return full + "\n[cached]"
-
-    # Step 2 — quick estimate
-    log.info("run_cached_quick_start", resort=resort_name, unit=unit_name)
-    result = _run_quick(resort_name, unit_name, checkin_date, checkout_date, comparable_units)
-    cache.put(resort_name, unit_name, checkin_date, checkout_date, result, mode="quick")
-
-    # Step 3 — background full pipeline
-    def _background() -> None:
-        log.info("background_pipeline_start", resort=resort_name, unit=unit_name)
-        try:
-            full_result = run(resort_name, unit_name, checkin_date, checkout_date, comparable_units)
-            cache.put(resort_name, unit_name, checkin_date, checkout_date,
-                      full_result, mode="full")
-            log.info("background_pipeline_done", resort=resort_name)
-        except Exception as exc:
-            log.warning("background_pipeline_error", error=str(exc))
-
-    threading.Thread(target=_background, daemon=True).start()
-
-    return result + "\n\n[Full researched price running in background — re-query to see both]"

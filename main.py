@@ -40,8 +40,7 @@
 
 
 from flask import Flask, request, jsonify
-from agents.orchestrator import run_cached
-from agents import cache
+from agents.orchestrator import run
 from dotenv import load_dotenv
 import json
 import sys
@@ -81,11 +80,7 @@ def price():
                 "error": "unit_types must be a list"
             }), 400
 
-        # Store the raw incoming payload in data/price_cache.json for this query
-        cache.save_payload(resort, unit, checkin, checkout, data)
-
-        # Call your existing logic
-        result = run_cached(resort, unit, checkin, checkout, unit_types)
+        result = run(resort, unit, checkin, checkout, unit_types)
 
         return jsonify({
             "success": True,
